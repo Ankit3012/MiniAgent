@@ -6,10 +6,10 @@ files are deliverables, not extras. Design and trade-offs are in `docs/architect
 
 ## Layout
 
-- `backend/app/`: FastAPI app. `agent.py` is the OpenAI tool loop, `mcp_client.py` keeps the
+- `backend/app/`: FastAPI app. `agent.py` is the Gemini tool loop, `mcp_client.py` keeps the
   MCP connection, `routes/` holds the HTTP API, `models.py` the SQLite tables.
 - `backend/mcp_server/`: the MCP server, a separate process that must not import `app`.
-- `backend/tests/`: `openai_stub.py` is a local stand-in for OpenAI. It is never used by the app.
+- `backend/tests/`: `gemini_stub.py` is a local stand-in for Gemini. It is never used by the app.
 - `frontend/src/`: React app. `useMiniAgent.js` holds the state, `views/` the three pages.
 
 ## Commands
@@ -28,7 +28,7 @@ Test the git hook from the root with `node --test .claude/hooks/guard-git.test.m
 
 ## Code rules
 
-- The stack is fixed: React with Vite in JavaScript, FastAPI, SQLite, OpenAI, MCP. Ask Ankit
+- The stack is fixed: React with Vite in JavaScript, FastAPI, SQLite, Gemini, MCP. Ask Ankit
   before adding to it.
 - The frontend talks to the backend only over `/api`.
 - Every query for guest data must filter by the current guest.
@@ -41,7 +41,7 @@ Test the git hook from the root with `node --test .claude/hooks/guard-git.test.m
 - Show only real data in the UI. Never present stand-in replies as real AI output.
 - Secrets live in `backend/.env`, which is ignored. Never read, print or commit it. Document
   variables in `backend/.env.example`.
-- The OpenAI and MCP SDKs change often. Check current docs instead of relying on memory.
+- The Gemini and MCP SDKs change often. Check current docs instead of relying on memory.
 
 ## Git rules
 

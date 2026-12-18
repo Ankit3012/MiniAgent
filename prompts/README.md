@@ -6,7 +6,7 @@ The key parts show the prompts, the replies, and what each tool was given and re
 Long tool text is cut at 6,000 characters. Claude's private thinking is not included.
 Secrets, emails and the home folder are redacted. Nothing else is edited.
 
-Ankit worked with Claude in a project chat, so his messages appear inside the
+Ankit worked with Claude in a project chat, so Ankit's messages appear inside the
 `<cited author="user">` parts of a prompt. The text around them was added by the tool.
 
 | Key part | File |

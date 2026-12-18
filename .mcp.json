@@ -8,6 +8,12 @@
       "type": "stdio",
       "command": "cmd",
       "args": ["/c", "npx", "-y", "@playwright/mcp@0.0.88"]
+    },
+    "miniagent-tools": {
+      "type": "stdio",
+      "command": "cmd",
+      "args": ["/c", "backend\\.venv\\Scripts\\python.exe", "-m", "mcp_server.server"],
+      "env": { "PYTHONPATH": "backend" }
     }
   }
 }

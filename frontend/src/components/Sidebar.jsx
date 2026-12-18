@@ -63,7 +63,7 @@ export default function Sidebar({ open, onClose, route, sessions, status, onRena
         {status && (
           <ul className="status-list">
             <Status ok={status.ai_configured}>
-              {status.ai_configured ? status.model : 'No OpenAI key set'}
+              {status.ai_configured ? status.model : 'No Gemini key set'}
             </Status>
             <Status ok={status.mcp_connected}>
               {status.mcp_connected

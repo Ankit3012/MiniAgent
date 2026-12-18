@@ -51,16 +51,16 @@ test('Shift+Enter adds a line and blank messages are not sent', async () => {
 });
 
 test('a failed reply keeps the message and can be retried', async () => {
-  const backend = installFakeBackend({ reply: fail(503, 'OpenAI is limiting requests.') });
+  const backend = installFakeBackend({ reply: fail(503, 'Gemini is limiting requests.') });
   const user = await openApp();
   await user.type(messageBox(), 'Hello{Enter}');
-  expect(await screen.findByText('OpenAI is limiting requests.')).toBeInTheDocument();
+  expect(await screen.findByText('Gemini is limiting requests.')).toBeInTheDocument();
   expect(screen.getAllByRole('article', { name: 'You' })).toHaveLength(1);
 
   backend.reply = () => 'Recovered';
   await user.click(screen.getByRole('button', { name: 'Try again' }));
   expect(await screen.findByText('Recovered')).toBeInTheDocument();
-  expect(screen.queryByText('OpenAI is limiting requests.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Gemini is limiting requests.')).not.toBeInTheDocument();
 });
 
 test('a message the server did not save goes back into the box', async () => {

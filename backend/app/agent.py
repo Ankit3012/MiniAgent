@@ -1,13 +1,13 @@
 """The loop that lets the model answer, calling MCP tools when it needs them."""
 
-import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-import openai
-from openai import AsyncOpenAI
+import httpx2
+from google import genai
+from google.genai import errors, types
 
 from .config import Settings
 from .errors import ApiError
@@ -17,6 +17,7 @@ log = logging.getLogger("uvicorn.error")
 
 INSTRUCTIONS = """\
 You are MiniAgent, a helpful and concise assistant. Format replies in Markdown.
+Write maths as plain text, not LaTeX, because the app cannot show LaTeX.
 Use the calculator tool for arithmetic and the text_analyzer tool to measure text, when they
 are available, instead of working it out yourself. If a tool fails, say so plainly.
 Never claim to have used a tool that you did not call."""
@@ -42,23 +43,33 @@ class Reply:
     text: str
 
 
+BLOCKED = {
+    types.FinishReason.SAFETY,
+    types.FinishReason.BLOCKLIST,
+    types.FinishReason.PROHIBITED_CONTENT,
+    types.FinishReason.SPII,
+    types.FinishReason.RECITATION,
+}
+
 CallTool = Callable[[str, dict[str, Any]], Awaitable[ToolResult]]
 
 
-def make_client(settings: Settings) -> AsyncOpenAI | None:
-    key = settings.openai_api_key.get_secret_value().strip()
+def make_client(settings: Settings) -> genai.Client | None:
+    key = settings.gemini_api_key.get_secret_value().strip()
     if not key:
         return None
-    return AsyncOpenAI(
+    return genai.Client(
         api_key=key,
-        base_url=settings.openai_base_url or None,
-        timeout=settings.openai_timeout_seconds,
-        max_retries=1,
+        http_options=types.HttpOptions(
+            base_url=settings.gemini_base_url or None,
+            timeout=round(settings.gemini_timeout_seconds * 1000),
+            retry_options=types.HttpRetryOptions(attempts=2),
+        ),
     )
 
 
 async def run_agent(
-    client: AsyncOpenAI | None,
+    client: genai.Client | None,
     settings: Settings,
     history: list[dict[str, str]],
     tools: list[McpTool],
@@ -69,111 +80,137 @@ async def run_agent(
         raise ApiError(
             503,
             "ai_not_configured",
-            "No OpenAI API key is set. Add OPENAI_API_KEY to backend/.env and restart the backend.",
+            "No Gemini API key is set. Add GEMINI_API_KEY to backend/.env and restart the backend.",
         )
-    tool_definitions = [
-        {
-            "type": "function",
-            "name": tool.name,
-            "description": tool.description,
-            "parameters": tool.input_schema,
-            "strict": False,
-        }
-        for tool in tools
+    contents = [
+        types.Content(
+            role="model" if message["role"] == "assistant" else "user",
+            parts=[types.Part(text=message["content"])],
+        )
+        for message in history
     ]
-    items: list[Any] = list(history)
     for round_number in range(settings.max_tool_rounds + 1):
-        request: dict[str, Any] = {}
-        if tool_definitions:
-            last_round = round_number == settings.max_tool_rounds
-            request = {"tools": tool_definitions, "tool_choice": "none" if last_round else "auto"}
-        response = await _create(
-            client,
-            model=settings.openai_model,
-            instructions=INSTRUCTIONS,
-            input=items,
-            max_output_tokens=settings.max_output_tokens,
-            **request,
+        last_round = round_number == settings.max_tool_rounds
+        response = await _generate(
+            client, settings.gemini_model, contents, _config(settings, tools, last_round)
         )
-        if response.usage:
-            yield Usage(
-                response.model,
-                response.usage.input_tokens,
-                response.usage.output_tokens,
-                response.usage.total_tokens,
-            )
-        calls = [item for item in response.output if item.type == "function_call"]
-        if response.status != "completed" or not calls:
-            yield Reply(_final_text(response))
+        if response.usage_metadata:
+            yield _usage(response, settings.gemini_model)
+        candidate = response.candidates[0] if response.candidates else None
+        calls = response.function_calls or []
+        if not calls or candidate.finish_reason != types.FinishReason.STOP:
+            yield Reply(_final_text(response, candidate))
             return
-        items += response.output
+        # Send the model's turn back unchanged. It carries signatures that Gemini requires.
+        contents.append(candidate.content)
+        results = []
         for call in calls:
-            run = await _run_tool(call.name, call.arguments, call_tool)
+            arguments = call.args or {}
+            run = ToolRun(call.name, arguments, await call_tool(call.name, arguments))
             yield run
-            text = run.result.text
-            items.append(
-                {
-                    "type": "function_call_output",
-                    "call_id": call.call_id,
-                    "output": f"Error: {text}" if run.result.is_error else text,
-                }
+            results.append(
+                types.Part(
+                    function_response=types.FunctionResponse(
+                        id=call.id,
+                        name=call.name,
+                        response={"error" if run.result.is_error else "output": run.result.text},
+                    )
+                )
             )
+        contents.append(types.Content(role="user", parts=results))
     raise ApiError(502, "ai_no_answer", "The AI kept calling tools without giving an answer.")
 
 
-async def _run_tool(name: str, raw_arguments: str, call_tool: CallTool) -> ToolRun:
+def _config(
+    settings: Settings, tools: list[McpTool], last_round: bool
+) -> types.GenerateContentConfig:
+    config = types.GenerateContentConfig(
+        system_instruction=INSTRUCTIONS,
+        max_output_tokens=settings.max_output_tokens,
+        # The loop below runs the tools, so that each call can be logged.
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+    )
+    if tools:
+        config.tools = [
+            types.Tool(
+                function_declarations=[
+                    types.FunctionDeclaration(
+                        name=tool.name,
+                        description=tool.description,
+                        parameters_json_schema=tool.input_schema,
+                    )
+                    for tool in tools
+                ]
+            )
+        ]
+        config.tool_config = types.ToolConfig(
+            function_calling_config=types.FunctionCallingConfig(
+                mode="NONE" if last_round else "AUTO"
+            )
+        )
+    return config
+
+
+def _usage(response: types.GenerateContentResponse, model: str) -> Usage:
+    """Gemini reports thinking apart from the reply, but both are output."""
+    usage = response.usage_metadata
+    return Usage(
+        model=response.model_version or model,
+        input_tokens=(usage.prompt_token_count or 0) + (usage.tool_use_prompt_token_count or 0),
+        output_tokens=(usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0),
+        total_tokens=usage.total_token_count or 0,
+    )
+
+
+def _final_text(response: types.GenerateContentResponse, candidate: types.Candidate | None) -> str:
+    parts = candidate.content.parts if candidate and candidate.content else None
+    text = "".join(p.text for p in parts or [] if p.text and not p.thought).strip()
+    reason = candidate.finish_reason if candidate else None
+    if text:
+        if reason not in (None, types.FinishReason.STOP):
+            text += "\n\n_This reply was cut off before it was finished._"
+        return text
+    log.warning("Gemini gave no text: finish=%s feedback=%s", reason, response.prompt_feedback)
+    if response.prompt_feedback or reason in BLOCKED:
+        raise ApiError(502, "ai_blocked", "Gemini declined to answer this message.")
+    raise ApiError(502, "ai_empty", "The AI returned an empty reply. Try again.")
+
+
+async def _generate(
+    client: genai.Client, model: str, contents: list[types.Content], config: Any
+) -> types.GenerateContentResponse:
     try:
-        arguments = json.loads(raw_arguments)
-    except json.JSONDecodeError:
-        arguments = None
-    if not isinstance(arguments, dict):
-        message = "The arguments were not a valid JSON object."
-        return ToolRun(name, {"raw": raw_arguments}, ToolResult(message, True, 0))
-    return ToolRun(name, arguments, await call_tool(name, arguments))
+        return await client.aio.models.generate_content(
+            model=model, contents=contents, config=config
+        )
+    except httpx2.TimeoutException as exc:
+        raise ApiError(504, "ai_timeout", "Gemini took too long to answer. Try again.") from exc
+    except httpx2.RequestError as exc:
+        raise ApiError(502, "ai_unreachable", "Could not reach Gemini. Try again.") from exc
+    except errors.APIError as exc:
+        raise _explain(exc, model) from exc
 
 
-def _final_text(response: Any) -> str:
-    if response.status == "failed":
-        log.warning("OpenAI response failed: %s", response.error)
-        raise ApiError(502, "ai_error", "OpenAI could not finish the reply. Try again.")
-    parts = [
-        part.text if part.type == "output_text" else part.refusal
-        for item in response.output
-        if item.type == "message"
-        for part in item.content
-    ]
-    text = "".join(parts).strip()
-    if not text:
-        raise ApiError(502, "ai_empty", "The AI returned an empty reply. Try again.")
-    if response.status == "incomplete":
-        text += "\n\n_This reply was cut off before it was finished._"
-    return text
-
-
-async def _create(client: AsyncOpenAI, **request: Any) -> Any:
-    try:
-        return await client.responses.create(**request)
-    except openai.APITimeoutError as exc:
-        raise ApiError(504, "ai_timeout", "OpenAI took too long to answer. Try again.") from exc
-    except openai.APIConnectionError as exc:
-        raise ApiError(502, "ai_unreachable", "Could not reach OpenAI. Try again.") from exc
-    except openai.AuthenticationError as exc:
-        raise ApiError(
-            502, "ai_auth", "OpenAI rejected the API key. Check OPENAI_API_KEY in backend/.env."
-        ) from exc
-    except openai.RateLimitError as exc:
-        # The code varies ("credit_balance_exhausted" for one), but the type is the same.
-        if "insufficient_quota" in (exc.type, exc.code):
-            raise ApiError(
-                503, "ai_quota", "The OpenAI account has no credit left. Check its billing."
-            ) from exc
-        raise ApiError(
-            503, "ai_rate_limit", "OpenAI is limiting requests. Wait a moment and try again."
-        ) from exc
-    except (openai.NotFoundError, openai.PermissionDeniedError) as exc:
-        raise ApiError(
-            502, "ai_model", f"This API key cannot use the model {request['model']}."
-        ) from exc
-    except openai.APIError as exc:
-        log.warning("OpenAI request failed: %s", exc)
-        raise ApiError(502, "ai_error", "OpenAI returned an error. Try again.") from exc
+def _explain(exc: errors.APIError, model: str) -> ApiError:
+    # An invalid key arrives as a general 400, so look for its specific reason too.
+    if exc.code in (401, 403) or "API_KEY_INVALID" in str(exc.details):
+        return ApiError(
+            502, "ai_auth", "Gemini rejected the API key. Check GEMINI_API_KEY in backend/.env."
+        )
+    match exc.code:
+        case 402:
+            return ApiError(
+                503, "ai_quota", "The Gemini account has no credit left. Check its billing."
+            )
+        case 404:
+            return ApiError(502, "ai_model", f"This API key cannot use the model {model}.")
+        case 429:
+            return ApiError(
+                503, "ai_rate_limit", "The Gemini usage limit was reached. Wait and try again."
+            )
+        case 503:
+            return ApiError(503, "ai_overloaded", "Gemini is overloaded. Try again in a moment.")
+        case 504:
+            return ApiError(504, "ai_timeout", "Gemini took too long to answer. Try again.")
+    log.warning("Gemini request failed: %s %s %s", exc.code, exc.status, exc.message)
+    return ApiError(502, "ai_error", "Gemini returned an error. Try again.")

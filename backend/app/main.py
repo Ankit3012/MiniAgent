@@ -26,7 +26,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             await app.state.mcp.stop()
             if app.state.ai:
-                await app.state.ai.close()
+                await app.state.ai.aio.aclose()
             engine.dispose()
 
     app = FastAPI(title="MiniAgent API", lifespan=lifespan)

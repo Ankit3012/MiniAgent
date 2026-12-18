@@ -97,7 +97,7 @@ def status(request: Request) -> StatusOut:
     state = request.app.state
     return StatusOut(
         ai_configured=state.ai is not None,
-        model=state.settings.openai_model,
+        model=state.settings.gemini_model,
         mcp_connected=state.mcp.connected,
         tools=[ToolInfo(name=t.name, description=t.description) for t in state.mcp.tools],
     )

@@ -76,7 +76,7 @@ class ToolCall(Base):
 
 
 class TokenUsage(Base):
-    """Token counts from one OpenAI response.
+    """Token counts from one Gemini response.
 
     The row outlives its session, because deleting a chat does not give the tokens back.
     """

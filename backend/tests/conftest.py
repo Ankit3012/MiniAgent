@@ -9,12 +9,12 @@ from fastapi.testclient import TestClient
 from app.config import Settings
 from app.main import create_app
 
-from .openai_stub import create_stub
+from .gemini_stub import create_stub
 
 
 @pytest.fixture(scope="session")
 def stub_server():
-    """Serve the OpenAI stand-in over real HTTP, so the real OpenAI SDK is under test."""
+    """Serve the Gemini stand-in over real HTTP, so the real Gemini SDK is under test."""
     stub = create_stub()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -23,7 +23,7 @@ def stub_server():
     thread.start()
     while not server.started:
         time.sleep(0.01)
-    stub.state.url = f"http://127.0.0.1:{sock.getsockname()[1]}/v1"
+    stub.state.url = f"http://127.0.0.1:{sock.getsockname()[1]}"
     yield stub
     server.should_exit = True
     thread.join(timeout=10)
@@ -41,8 +41,8 @@ def settings(tmp_path, stub_server):
     # _env_file=None keeps the developer's real key out of the tests.
     return Settings(
         _env_file=None,
-        openai_api_key="test-key",
-        openai_base_url=stub_server.state.url,
+        gemini_api_key="test-key",
+        gemini_base_url=stub_server.state.url,
         database_url=f"sqlite:///{(tmp_path / 'test.db').as_posix()}",
     )
 

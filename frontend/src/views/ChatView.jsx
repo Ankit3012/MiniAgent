@@ -96,7 +96,7 @@ export default function ChatView({ id, agent }) {
       <header className="chat-header">
         <h1>{detail?.title ?? 'New chat'}</h1>
         {detail?.tokens && (
-          <span className="muted" title="Tokens used by this chat, as reported by OpenAI">
+          <span className="muted" title="Tokens used by this chat, as reported by Gemini">
             {formatNumber(detail.tokens.total_tokens)} tokens
           </span>
         )}

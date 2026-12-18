@@ -43,7 +43,7 @@ export default function UsageView() {
   return (
     <Page
       title="Usage"
-      intro="Token counts come from OpenAI's responses."
+      intro="Token counts come from Gemini's responses."
       error={error}
       loading={!data && !error}
       onRetry={reload}

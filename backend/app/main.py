@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from .config import Settings, get_settings
 from .db import Base, make_engine, make_session_factory
 from .errors import install_error_handlers
+from .mcp_client import McpService
 from .routes import sessions
 
 
@@ -16,8 +17,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         engine = make_engine(settings.database_url)
         Base.metadata.create_all(engine)
         app.state.session_factory = make_session_factory(engine)
-        yield
-        engine.dispose()
+        app.state.mcp = McpService()
+        await app.state.mcp.start()
+        try:
+            yield
+        finally:
+            await app.state.mcp.stop()
+            engine.dispose()
 
     app = FastAPI(title="MiniAgent API", lifespan=lifespan)
     app.state.settings = settings

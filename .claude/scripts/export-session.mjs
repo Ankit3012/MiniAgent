@@ -22,7 +22,7 @@ function redact(text) {
   }
   return text
     .replace(/\/c\/Users\/[^/\s"']+/gi, '~')
-    .replace(/\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]|AIza)[-_A-Za-z0-9]{16,}/g, '[REDACTED KEY]')
+    .replace(/\b(?:sk|pk|ghp|gho|github_pat|xox[a-z]|AIza|AQ\.)[-_A-Za-z0-9]{16,}/g, '[REDACTED KEY]')
     .replace(/[\w.+-]+@(?!anthropic\.com)[\w-]+\.[a-z]{2,}(?:\.[a-z]{2,})*\b/gi, '[EMAIL]');
 }
 

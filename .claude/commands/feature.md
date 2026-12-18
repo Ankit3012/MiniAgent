@@ -5,7 +5,7 @@ argument-hint: <what to build>
 
 Build this feature: $ARGUMENTS
 
-1. Read `CLAUDE.md` and the code this touches. If the product goal is still undecided, stop and ask.
+1. Read `AGENTS.md` and the code this touches.
 2. Give a short plan: files to change, API shape, tests, and any choice that is Ankit's to make. Wait for agreement.
 3. Look up unfamiliar library APIs with the `context7` MCP server.
 4. Build one step at a time. Run the tests after each step and commit it as `/commit` describes.

@@ -43,7 +43,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   for await (const chunk of process.stdin) input += chunk;
   const reason = check(JSON.parse(input).tool_input?.command ?? '');
   if (reason) {
-    console.error(`Blocked by guard-git: ${reason}. See "Git rules" in CLAUDE.md.`);
+    console.error(`Blocked by guard-git: ${reason}. See "Git rules" in AGENTS.md.`);
     process.exit(2);
   }
 }

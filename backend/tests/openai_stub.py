@@ -72,8 +72,9 @@ def create_stub() -> FastAPI:
             "status": "completed",
         }
 
-    def error(status: int, code: str) -> JSONResponse:
-        return JSONResponse({"error": {"message": "stub", "code": code}}, status_code=status)
+    def error(status: int, code: str, kind: str = "stub_error") -> JSONResponse:
+        body = {"error": {"message": "stub", "code": code, "type": kind}}
+        return JSONResponse(body, status_code=status)
 
     @app.post("/v1/responses")
     async def responses(request: Request):
@@ -97,7 +98,8 @@ def create_stub() -> FastAPI:
             case "tool then fail":
                 return respond(body, [call("calculator", {"expression": "1 + 1"})])
             case "fail" if rest == "quota":
-                return error(429, "insufficient_quota")
+                # Copied from what OpenAI really sends.
+                return error(429, "credit_balance_exhausted", "insufficient_quota")
             case "fail":
                 return error(int(rest), "stub_error")
             case "slow":

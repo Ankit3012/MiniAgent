@@ -162,7 +162,8 @@ async def _create(client: AsyncOpenAI, **request: Any) -> Any:
             502, "ai_auth", "OpenAI rejected the API key. Check OPENAI_API_KEY in backend/.env."
         ) from exc
     except openai.RateLimitError as exc:
-        if exc.code == "insufficient_quota":
+        # The code varies ("credit_balance_exhausted" for one), but the type is the same.
+        if "insufficient_quota" in (exc.type, exc.code):
             raise ApiError(
                 503, "ai_quota", "The OpenAI account has no credit left. Check its billing."
             ) from exc
